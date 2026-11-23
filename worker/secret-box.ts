@@ -32,7 +32,7 @@ export interface CreateInput {
 
 export type OpenResult =
   | { ok: true; ciphertext: ArrayBuffer }
-  | { ok: false; reason: 'gone' }
+  | { ok: false; reason: 'gone' | 'burned' }
   | { ok: false; reason: 'bad_key'; attemptsLeft: number }
 
 const enc = new TextEncoder()
@@ -100,7 +100,7 @@ export class SecretBox extends DurableObject<Env> {
         meta.attempts++
         if (meta.attempts >= MAX_ATTEMPTS) {
           await this.destroyPayload(meta, 'burned')
-          return { ok: false, reason: 'gone' }
+          return { ok: false, reason: 'burned' }
         }
         await this.ctx.storage.put('meta', meta)
         return { ok: false, reason: 'bad_key', attemptsLeft: MAX_ATTEMPTS - meta.attempts }

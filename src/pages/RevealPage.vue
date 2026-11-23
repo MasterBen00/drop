@@ -20,6 +20,8 @@ const passphrase = ref('')
 const errorMsg = ref('')
 const secret = ref<SecretPayload | null>(null)
 const fileUrl = ref<string | null>(null)
+/** The last wrong attempt destroyed the secret (rather than someone else viewing it). */
+const burned = ref(false)
 const { copied, copy } = useClipboard()
 
 const needsPassphrase = computed(() => !!info.value?.kdf)
@@ -52,7 +54,9 @@ async function reveal() {
     const ciphertext = await openSecret(id, keys.authToken)
     secret.value = await unseal(ciphertext, keys.encKey)
     if (secret.value.file) {
-      fileUrl.value = URL.createObjectURL(new Blob([secret.value.file.data], { type: secret.value.file.type }))
+      // Always a download: the sender picks the type, and an HTML/SVG blob opened in a tab
+      // would run in this origin.
+      fileUrl.value = URL.createObjectURL(new Blob([secret.value.file.data], { type: 'application/octet-stream' }))
     }
     passphrase.value = ''
     // Strip the key from the address bar and history.
@@ -66,6 +70,7 @@ async function reveal() {
         : `This link's key doesn't match. ${left} ${left === 1 ? 'attempt' : 'attempts'} left.`
       phase.value = 'ready'
     } else if (e instanceof ApiError && (e.status === 410 || e.status === 404)) {
+      burned.value = e.code === 'burned'
       phase.value = 'gone'
     } else if (e instanceof Error && e.message.includes('incomplete')) {
       phase.value = 'no-key'
@@ -185,10 +190,13 @@ onBeforeUnmount(() => {
       </div>
       <p class="eyebrow mt-6">{{ phase === 'gone' ? 'Nothing here' : phase === 'no-key' ? 'Incomplete link' : 'Error' }}</p>
       <h1 class="font-display mt-2 text-3xl font-bold tracking-tight" data-testid="gone-title">
-        {{ phase === 'gone' ? 'Already viewed or expired' : phase === 'no-key' ? 'This link is missing its key' : 'Something went wrong' }}
+        {{ phase === 'gone' ? (burned ? 'Destroyed after too many wrong attempts' : 'Already viewed or expired') : phase === 'no-key' ? 'This link is missing its key' : 'Something went wrong' }}
       </h1>
       <p class="mx-auto mt-3 max-w-md text-sm leading-relaxed text-muted">
-        <template v-if="phase === 'gone'">
+        <template v-if="phase === 'gone' && burned">
+          The key or passphrase was wrong too many times, so the secret destroyed itself. Ask the sender for a new link.
+        </template>
+        <template v-else-if="phase === 'gone'">
           Drop secrets can be opened exactly once, and they expire. If you were expecting something, ask the sender for a new link.
         </template>
         <template v-else-if="phase === 'no-key'">
