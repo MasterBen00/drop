@@ -35,6 +35,32 @@ function stub(env: Env, id: string) {
   return ns.get(ns.idFromName(id))
 }
 
+/**
+ * Reads a request body, giving up once it exceeds `max` bytes. Content-Length alone
+ * can't be trusted: a chunked upload has none, and arrayBuffer() would buffer all of it.
+ */
+async function readCapped(body: ReadableStream<Uint8Array> | null, max: number): Promise<Uint8Array | null> {
+  if (!body) return new Uint8Array(0)
+  const reader = body.getReader()
+  const parts: Uint8Array[] = []
+  let total = 0
+  for (let r = await reader.read(); !r.done; r = await reader.read()) {
+    total += r.value.byteLength
+    if (total > max) {
+      await reader.cancel().catch(() => {})
+      return null
+    }
+    parts.push(r.value)
+  }
+  const out = new Uint8Array(total)
+  let off = 0
+  for (const p of parts) {
+    out.set(p, off)
+    off += p.byteLength
+  }
+  return out
+}
+
 function bearer(header: string | undefined): string | null {
   const m = header?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)
   return m ? m[1] : null
@@ -81,11 +107,11 @@ app.post('/secrets', async (c) => {
     kdf = { salt, iter }
   }
 
-  const ciphertext = await c.req.arrayBuffer()
+  const bytes = await readCapped(c.req.raw.body, MAX_CIPHERTEXT_BYTES)
+  if (!bytes) return c.json({ error: 'too_large' }, 413)
   // 12-byte IV + 16-byte GCM tag at minimum.
-  if (ciphertext.byteLength < 29 || ciphertext.byteLength > MAX_CIPHERTEXT_BYTES) {
-    return c.json({ error: 'bad_size' }, 400)
-  }
+  if (bytes.byteLength < 29) return c.json({ error: 'bad_size' }, 400)
+  const ciphertext = bytes.buffer as ArrayBuffer
 
   const id = b64url(crypto.getRandomValues(new Uint8Array(16)))
   const manageToken = b64url(crypto.getRandomValues(new Uint8Array(32)))
@@ -123,7 +149,8 @@ app.post('/secrets/:id/open', async (c) => {
   if (result.reason === 'bad_key') {
     return c.json({ error: 'bad_key', attemptsLeft: result.attemptsLeft }, 403)
   }
-  return c.json({ error: 'gone' }, 410)
+  // 'burned' only on the wrong attempt that destroyed it, so the opener knows why.
+  return c.json({ error: result.reason }, 410)
 })
 
 /** Creator-only status, authorized by the manage token (sent as a bearer token). */
