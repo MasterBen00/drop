@@ -10,6 +10,7 @@ const text = ref('')
 const file = ref<File | null>(null)
 const expires = ref<number>(DEFAULT_EXPIRY)
 const usePassphrase = ref(false)
+const requestAcknowledgement = ref(false)
 const passphrase = ref('')
 const showPass = ref(false)
 const dragging = ref(false)
@@ -58,11 +59,13 @@ async function submit() {
         file: f ? { name: f.name, type: f.type, data: new Uint8Array(await f.arrayBuffer()) } : null,
       },
       usePassphrase.value ? passphrase.value : undefined,
+      requestAcknowledgement.value,
     )
     const res = await createSecret({
       ciphertext: sealed.ciphertext,
       expires: expires.value,
       authHash: sealed.authHash,
+      acknowledgementHash: sealed.acknowledgementHash,
       kdf: sealed.kdf,
     })
     const origin = window.location.origin
@@ -75,6 +78,7 @@ async function submit() {
     // Drop plaintext from memory/UI as soon as it's sealed.
     text.value = ''
     passphrase.value = ''
+    requestAcknowledgement.value = false
     clearFile()
   } catch (e) {
     if (e instanceof ApiError && e.status === 429) error.value = 'Slow down a little — too many secrets created from this network. Try again in a minute.'
@@ -265,6 +269,10 @@ const steps = [
           </svg>
           Encrypted before it leaves this tab.
         </p>
+        <label class="flex items-start gap-2 text-sm text-muted">
+          <input v-model="requestAcknowledgement" type="checkbox" class="mt-1 size-4 shrink-0 accent-signal" />
+          <span>Ask for acknowledgement<small class="block text-faint">After decrypting, the recipient can confirm receipt on your manage page.</small></span>
+        </label>
         <button type="submit" class="btn btn-primary sm:min-w-52" :disabled="!canSubmit">
           <svg v-if="busy" class="size-4 animate-spin" viewBox="0 0 24 24" fill="none">
             <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".3" stroke-width="3" />

@@ -96,6 +96,9 @@ app.post('/secrets', async (c) => {
   const authHash = c.req.header('x-drop-auth') ?? ''
   if (!HASH_RE.test(authHash)) return c.json({ error: 'bad_auth' }, 400)
 
+  const ackHash = c.req.header('x-drop-ack')
+  if (ackHash !== undefined && (!HASH_RE.test(ackHash) || ackHash === authHash)) return c.json({ error: 'bad_ack' }, 400)
+
   let kdf: KdfParams | null = null
   const kdfHeader = c.req.header('x-drop-kdf')
   if (kdfHeader) {
@@ -117,7 +120,7 @@ app.post('/secrets', async (c) => {
   const manageToken = b64url(crypto.getRandomValues(new Uint8Array(32)))
   const manageHash = await sha256Hex(manageToken)
 
-  const res = await stub(c.env, id).create({ ciphertext, ttlSeconds: ttl, authHash, manageHash, kdf })
+  const res = await stub(c.env, id).create({ ciphertext, ttlSeconds: ttl, authHash, manageHash, kdf, ackHash })
   if (!res.ok) return c.json({ error: 'conflict' }, 409)
 
   const body: CreateResponse = { id, manageToken, expiresAt: res.expiresAt }
@@ -151,6 +154,19 @@ app.post('/secrets/:id/open', async (c) => {
   }
   // 'burned' only on the wrong attempt that destroyed it, so the opener knows why.
   return c.json({ error: result.reason }, 410)
+})
+
+/** The receipt credential is carried inside the authenticated ciphertext. */
+app.post('/secrets/:id/acknowledge', async (c) => {
+  const id = c.req.param('id')
+  const body = await c.req.json<{ token?: unknown }>().catch(() => null)
+  if (!ID_RE.test(id) || typeof body?.token !== 'string' || !TOKEN_RE.test(body.token)) {
+    return c.json({ error: 'not_found' }, 404)
+  }
+  if (!await stub(c.env, id).acknowledge(await sha256Hex(body.token))) {
+    return c.json({ error: 'not_found' }, 404)
+  }
+  return c.json({ ok: true })
 })
 
 /** Creator-only status, authorized by the manage token (sent as a bearer token). */

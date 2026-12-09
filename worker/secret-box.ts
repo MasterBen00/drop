@@ -1,17 +1,19 @@
 import { DurableObject } from 'cloudflare:workers'
 import { MAX_ATTEMPTS, type KdfParams, type SecretState, type StatusResponse } from '../shared/limits'
 
-/** How long a tombstone (viewed / expired / deleted) is kept so the manage page can report it. */
+/** How long a tombstone (retrieved / expired / deleted) is kept so the manage page can report it. */
 const TOMBSTONE_MS = 7 * 24 * 60 * 60 * 1000
 /** SQLite-backed DO storage allows values up to 2 MB; stay well under it. */
 const CHUNK_BYTES = 1024 * 1024
 
 interface Meta {
-  state: SecretState
+  state: SecretState | 'viewed'
   createdAt: number
   expiresAt: number
   purgeAt: number
   viewedAt: number | null
+  ackHash?: string
+  acknowledgedAt?: number
   size: number
   chunks: number
   attempts: number
@@ -28,6 +30,7 @@ export interface CreateInput {
   authHash: string
   manageHash: string
   kdf: KdfParams | null
+  ackHash?: string
 }
 
 export type OpenResult =
@@ -70,6 +73,7 @@ export class SecretBox extends DurableObject<Env> {
       expiresAt,
       purgeAt: expiresAt + TOMBSTONE_MS,
       viewedAt: null,
+      ackHash: input.ackHash,
       size: bytes.byteLength,
       chunks: n,
       attempts: 0,
@@ -117,7 +121,7 @@ export class SecretBox extends DurableObject<Env> {
         off += part.byteLength
       }
       meta.viewedAt = Date.now()
-      await this.destroyPayload(meta, 'viewed')
+      await this.destroyPayload(meta, 'retrieved')
       return { ok: true, ciphertext: out.buffer }
     })
   }
@@ -126,13 +130,28 @@ export class SecretBox extends DurableObject<Env> {
     const meta = await this.current()
     if (!meta || !safeEqual(manageHash, meta.manageHash)) return null
     return {
-      state: meta.state,
+      state: meta.state === 'viewed' ? 'retrieved' : meta.state,
       createdAt: meta.createdAt,
       expiresAt: meta.expiresAt,
+      retrievedAt: meta.viewedAt,
       viewedAt: meta.viewedAt,
+      acknowledgementRequested: Boolean(meta.ackHash),
+      acknowledgedAt: meta.acknowledgedAt ?? null,
       size: meta.size,
       passphrase: meta.kdf !== null,
     }
+  }
+
+  async acknowledge(ackHash: string): Promise<boolean> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const meta = await this.current()
+      if (meta?.state !== 'retrieved' || !meta.ackHash || !safeEqual(ackHash, meta.ackHash)) return false
+      if (meta.acknowledgedAt == null) {
+        meta.acknowledgedAt = Date.now()
+        await this.ctx.storage.put('meta', meta)
+      }
+      return true
+    })
   }
 
   async remove(manageHash: string): Promise<boolean> {
@@ -174,6 +193,7 @@ export class SecretBox extends DurableObject<Env> {
     meta.state = state
     meta.chunks = 0
     meta.authHash = ''
+    if (state !== 'retrieved') delete meta.ackHash
     if (keys.length) await this.ctx.storage.delete(keys)
     await this.ctx.storage.put('meta', meta)
     await this.ctx.storage.setAlarm(meta.purgeAt)

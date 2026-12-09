@@ -19,7 +19,7 @@ export const MAX_ATTEMPTS = 5
 /** PBKDF2-SHA256 iterations for passphrase-protected secrets (OWASP guidance). */
 export const PBKDF2_ITERATIONS = 600_000
 
-export type SecretState = 'pending' | 'viewed' | 'expired' | 'deleted' | 'burned'
+export type SecretState = 'pending' | 'retrieved' | 'expired' | 'deleted' | 'burned'
 
 export interface KdfParams {
   /** base64url salt */
@@ -38,7 +38,11 @@ export interface StatusResponse {
   state: SecretState
   createdAt: number
   expiresAt: number
+  retrievedAt: number | null
+  /** Legacy timestamp alias. */
   viewedAt: number | null
+  acknowledgementRequested: boolean
+  acknowledgedAt: number | null
   size: number
   passphrase: boolean
 }

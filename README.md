@@ -1,12 +1,12 @@
 # Drop
 
-**One-time, end-to-end encrypted secret sharing.** Paste a password, API key or `.env` file (optionally attach a file up to 5 MB), get a link. The link can be opened **once**: the secret is decrypted in the recipient's browser and deleted from the server. A second visit shows *"Already viewed or expired"*.
+**One-time, end-to-end encrypted secret sharing.** Paste a password, API key or `.env` file (optionally attach a file up to 5 MB), get a link. The link can be opened **once**: the secret is decrypted in the recipient's browser and deleted from the server. A second visit shows *"Already retrieved or expired"*.
 
 - Expiry: 1 hour, 1 day (default) or 7 days
 - Optional passphrase (combined with the link key, not a replacement for it)
 - Link-preview safe: opening the page does nothing until someone clicks **Reveal secret**
 - Copy to clipboard, download for attachments
-- A private **manage link** shows the status (not yet viewed / viewed / expired / deleted) and lets the creator delete early
+- A private **manage link** shows the status (pending, retrieved, expired, or deleted) and lets the creator delete early or request acknowledgement
 
 Everything (Vue SPA and JSON API) ships as **one Cloudflare Worker**.
 
@@ -35,7 +35,7 @@ Everything (Vue SPA and JSON API) ships as **one Cloudflare Worker**.
 ### What the server can see
 
 - The ciphertext (random-looking bytes) and its **size**
-- Creation time, expiry, and whether and when it was viewed
+- Creation time, expiry, and when encrypted bytes were retrieved or the recipient confirmed receipt
 - Whether a passphrase was used (the PBKDF2 salt is stored)
 - The opener's auth token at reveal time. That token comes out of a one-way KDF and is useless for decryption.
 - Normal request metadata (IP addresses and user agents reach Cloudflare, as with any website)
@@ -74,8 +74,9 @@ All under `/api`, all `Cache-Control: no-store`.
 | `POST /secrets` | – | Body: raw ciphertext. Headers: `X-Drop-Expires` (3600 / 86400 / 604800), `X-Drop-Auth` (SHA-256 hex), optional `X-Drop-Kdf` (`<salt>.<iterations>`). → `201 {id, manageToken, expiresAt}` |
 | `GET /secrets/:id` | – | Non-consuming availability check → `{status, expiresAt, kdf}` or `404` |
 | `POST /secrets/:id/open` | `{auth}` body | Returns ciphertext once (`200`), then `410`. Wrong key → `403 {attemptsLeft}` |
-| `GET /secrets/:id/status` | `Bearer <manage token>` | `{state, createdAt, expiresAt, viewedAt, size, passphrase}` |
-| `DELETE /secrets/:id` | `Bearer <manage token>` | Delete before it's viewed |
+| `GET /secrets/:id/status` | `Bearer <manage token>` | Includes `state`, `retrievedAt`, `acknowledgementRequested`, and `acknowledgedAt`. The legacy `viewedAt` field mirrors `retrievedAt`. |
+| `POST /secrets/:id/acknowledge` | Token inside the encrypted payload | Confirm receipt after retrieval |
+| `DELETE /secrets/:id` | `Bearer <manage token>` | Delete before retrieval |
 
 ## Local development
 

@@ -1,29 +1,50 @@
 import { onBeforeUnmount, ref } from 'vue'
 
+async function writeClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    const previous = document.activeElement as HTMLElement | null
+    const field = document.createElement('textarea')
+    field.value = text
+    field.readOnly = true
+    field.style.position = 'fixed'
+    field.style.opacity = '0'
+    try {
+      document.body.appendChild(field)
+      field.select()
+      return document.execCommand('copy')
+    } catch {
+      return false
+    } finally {
+      field.remove()
+      previous?.focus?.({ preventScroll: true })
+    }
+  }
+}
+
 export function useClipboard(resetMs = 1800) {
   const copied = ref(false)
+  const copyFailed = ref(false)
   let timer: ReturnType<typeof setTimeout> | undefined
+  let attempt = 0
 
   async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text)
-    } catch {
-      // Fallback for non-secure contexts / older browsers.
-      const ta = document.createElement('textarea')
-      ta.value = text
-      ta.setAttribute('readonly', '')
-      ta.style.position = 'fixed'
-      ta.style.opacity = '0'
-      document.body.appendChild(ta)
-      ta.select()
-      document.execCommand('copy')
-      ta.remove()
-    }
-    copied.value = true
+    const current = ++attempt
     clearTimeout(timer)
-    timer = setTimeout(() => (copied.value = false), resetMs)
+    copied.value = false
+    copyFailed.value = false
+    const success = await writeClipboard(text)
+    if (current !== attempt) return
+    copied.value = success
+    copyFailed.value = !success
+    if (success) timer = setTimeout(() => (copied.value = false), resetMs)
   }
 
-  onBeforeUnmount(() => clearTimeout(timer))
-  return { copied, copy }
+  onBeforeUnmount(() => {
+    attempt++
+    clearTimeout(timer)
+  })
+  return { copied, copyFailed, copy }
 }

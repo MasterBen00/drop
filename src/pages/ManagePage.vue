@@ -22,13 +22,13 @@ const stateView = computed(() => {
   const s = status.value?.state
   switch (s) {
     case 'pending':
-      return { label: 'Not yet viewed', tone: 'text-cyan border-cyan/30 bg-cyan/10', dot: 'bg-cyan pulse-dot text-cyan/50', blurb: 'Waiting for the recipient to open it.' }
-    case 'viewed':
-      return { label: 'Viewed', tone: 'text-ok border-ok/30 bg-ok/10', dot: 'bg-ok', blurb: 'The recipient revealed the secret. It has been deleted from the server.' }
+      return { label: 'Not yet retrieved', tone: 'text-cyan border-cyan/30 bg-cyan/10', dot: 'bg-cyan pulse-dot text-cyan/50', blurb: 'Waiting for the recipient to open it.' }
+    case 'retrieved':
+      return { label: 'Retrieved', tone: 'text-ok border-ok/30 bg-ok/10', dot: 'bg-ok', blurb: 'The server handed over the encrypted secret and deleted its copy.' }
     case 'expired':
       return { label: 'Expired', tone: 'text-warn border-warn/30 bg-warn/10', dot: 'bg-warn', blurb: 'Nobody opened it in time. It has been deleted.' }
     case 'deleted':
-      return { label: 'Deleted', tone: 'text-muted border-line-strong bg-surface-2', dot: 'bg-faint', blurb: 'You deleted this secret before it was viewed.' }
+      return { label: 'Deleted', tone: 'text-muted border-line-strong bg-surface-2', dot: 'bg-faint', blurb: 'You deleted this secret before it was retrieved.' }
     case 'burned':
       return { label: 'Destroyed', tone: 'text-danger border-danger/30 bg-danger/10', dot: 'bg-danger', blurb: 'Too many wrong passphrase attempts — the secret destroyed itself.' }
     default:
@@ -75,7 +75,10 @@ async function remove() {
 onMounted(() => {
   load()
   poll = setInterval(() => {
-    if (status.value?.state === 'pending' && document.visibilityState === 'visible') load()
+    const s = status.value
+    if (!s || s.state === 'pending' || (s.state === 'retrieved' && s.acknowledgementRequested && !s.acknowledgedAt)) {
+      if (document.visibilityState === 'visible') load()
+    }
   }, 10_000)
 })
 onBeforeUnmount(() => clearInterval(poll))
@@ -104,9 +107,9 @@ onBeforeUnmount(() => clearInterval(poll))
           <dd class="mt-1.5 text-sm">{{ absoluteTime(status.createdAt) }}</dd>
         </div>
         <div class="bg-surface-2 p-4">
-          <dt class="eyebrow">{{ status.state === 'viewed' ? 'Viewed' : status.state === 'pending' ? 'Expires' : 'Expired' }}</dt>
+          <dt class="eyebrow">{{ status.state === 'retrieved' ? 'Retrieved' : status.state === 'pending' ? 'Expires' : 'Expired' }}</dt>
           <dd class="mt-1.5 text-sm">
-            <template v-if="status.state === 'viewed' && status.viewedAt">{{ absoluteTime(status.viewedAt) }}</template>
+            <template v-if="status.state === 'retrieved' && status.retrievedAt">{{ absoluteTime(status.retrievedAt) }}</template>
             <template v-else>{{ absoluteTime(status.expiresAt) }}</template>
             <span v-if="status.state === 'pending'" class="block text-xs text-faint">{{ relativeTime(status.expiresAt, now) }}</span>
           </dd>
@@ -121,6 +124,9 @@ onBeforeUnmount(() => clearInterval(poll))
         </div>
       </dl>
 
+      <p v-if="status.acknowledgementRequested && status.state === 'retrieved'" class="mt-4 text-sm" role="status">
+        {{ status.acknowledgedAt ? `Recipient confirmed receipt at ${absoluteTime(status.acknowledgedAt)}.` : 'Awaiting recipient acknowledgement.' }}
+      </p>
       <p v-if="error" class="mt-4 text-sm text-danger">{{ error }}</p>
 
       <div class="mt-8 flex flex-col-reverse gap-3 border-t border-line pt-6 sm:flex-row sm:items-center sm:justify-between">

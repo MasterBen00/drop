@@ -19,6 +19,7 @@ export async function createSecret(opts: {
   ciphertext: Uint8Array<ArrayBuffer>
   expires: number
   authHash: string
+  acknowledgementHash?: string
   kdf: KdfParams | null
 }): Promise<CreateResponse> {
   const headers: Record<string, string> = {
@@ -26,13 +27,14 @@ export async function createSecret(opts: {
     'X-Drop-Expires': String(opts.expires),
     'X-Drop-Auth': opts.authHash,
   }
+  if (opts.acknowledgementHash) headers['X-Drop-Ack'] = opts.acknowledgementHash
   if (opts.kdf) headers['X-Drop-Kdf'] = `${opts.kdf.salt}.${opts.kdf.iter}`
   const res = await fetch('/api/secrets', { method: 'POST', headers, body: opts.ciphertext })
   if (!res.ok) await fail(res)
   return res.json()
 }
 
-/** Returns null when the secret is gone (viewed, expired, deleted, or never existed). */
+/** Returns null when the secret is gone (retrieved, expired, deleted, or never existed). */
 export async function peekSecret(id: string): Promise<PeekResponse | null> {
   const res = await fetch(`/api/secrets/${encodeURIComponent(id)}`)
   if (res.status === 404) return null
@@ -48,6 +50,15 @@ export async function openSecret(id: string, auth: string): Promise<Uint8Array<A
   })
   if (!res.ok) await fail(res)
   return new Uint8Array(await res.arrayBuffer())
+}
+
+export async function acknowledgeSecret(id: string, token: string): Promise<void> {
+  const res = await fetch(`/api/secrets/${encodeURIComponent(id)}/acknowledge`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  })
+  if (!res.ok) await fail(res)
 }
 
 export async function getStatus(id: string, token: string): Promise<StatusResponse | null> {

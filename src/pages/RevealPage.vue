@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
-import { ApiError, openSecret, peekSecret } from '../lib/api'
+import { acknowledgeSecret, ApiError, openSecret, peekSecret } from '../lib/api'
 import { prepareOpen, unseal, type SecretPayload } from '../lib/crypto'
 import { useClipboard } from '../lib/clipboard'
 import { absoluteTime, formatBytes, relativeTime } from '../lib/format'
@@ -22,7 +22,7 @@ const secret = ref<SecretPayload | null>(null)
 const fileUrl = ref<string | null>(null)
 /** The last wrong attempt destroyed the secret (rather than someone else viewing it). */
 const burned = ref(false)
-const { copied, copy } = useClipboard()
+const { copied, copyFailed, copy } = useClipboard()
 
 const needsPassphrase = computed(() => !!info.value?.kdf)
 
@@ -43,6 +43,20 @@ onMounted(async () => {
     errorMsg.value = 'Could not reach Drop. Check your connection and refresh.'
   }
 })
+
+const acknowledgement = ref<'ready' | 'sending' | 'sent' | 'failed'>('ready')
+
+async function confirmReceipt() {
+  const token = secret.value?.acknowledgementToken
+  if (!token || phase.value !== 'revealed' || acknowledgement.value === 'sending' || acknowledgement.value === 'sent') return
+  acknowledgement.value = 'sending'
+  try {
+    await acknowledgeSecret(id, token)
+    acknowledgement.value = 'sent'
+  } catch {
+    acknowledgement.value = 'failed'
+  }
+}
 
 async function reveal() {
   if (phase.value !== 'ready' || !info.value) return
@@ -150,9 +164,12 @@ onBeforeUnmount(() => {
           data-testid="secret-text"
           >{{ secret.text }}</pre
         >
-        <button type="button" class="btn btn-primary btn-sm absolute top-3 right-3" @click="copy(secret.text)">
+        <button type="button" aria-label="Copy secret text" class="btn btn-primary btn-sm absolute top-3 right-3" @click="copy(secret.text)">
           {{ copied ? 'Copied ✓' : 'Copy' }}
         </button>
+        <p role="status" :class="copyFailed ? 'mt-2 text-xs text-danger' : 'sr-only'">
+          {{ copyFailed ? 'Could not copy. Select and copy the secret text manually.' : copied ? 'Secret text copied.' : '' }}
+        </p>
       </div>
 
       <div v-if="secret.file && fileUrl" class="flex items-center gap-3 rounded-[20px] border border-line bg-surface-2 p-3 pl-4" :class="{ 'mt-3': secret.text }">
@@ -169,6 +186,14 @@ onBeforeUnmount(() => {
         <a :href="fileUrl" :download="secret.file.name" class="btn btn-primary btn-sm">Download</a>
       </div>
 
+      <div v-if="secret.acknowledgementToken" class="mt-5 space-y-2">
+        <p class="text-sm text-muted">The sender asked you to confirm receipt.</p>
+        <button v-if="acknowledgement !== 'sent'" type="button" class="btn btn-ghost btn-sm" :disabled="acknowledgement === 'sending'" @click="confirmReceipt">
+          {{ acknowledgement === 'sending' ? 'Sending…' : 'Confirm receipt' }}
+        </button>
+        <p v-if="acknowledgement === 'sent'" role="status" class="text-sm text-ok">Receipt confirmed.</p>
+        <p v-if="acknowledgement === 'failed'" role="alert" class="text-sm text-danger">Could not confirm receipt. Try again while this page is open.</p>
+      </div>
       <p class="mt-6 border-t border-line pt-5 text-xs leading-relaxed text-faint">
         This page is the only copy. Once you leave or refresh, it's gone for good.
       </p>
@@ -190,7 +215,7 @@ onBeforeUnmount(() => {
       </div>
       <p class="eyebrow mt-6">{{ phase === 'gone' ? 'Nothing here' : phase === 'no-key' ? 'Incomplete link' : 'Error' }}</p>
       <h1 class="font-display mt-2 text-3xl font-bold tracking-tight" data-testid="gone-title">
-        {{ phase === 'gone' ? (burned ? 'Destroyed after too many wrong attempts' : 'Already viewed or expired') : phase === 'no-key' ? 'This link is missing its key' : 'Something went wrong' }}
+        {{ phase === 'gone' ? (burned ? 'Destroyed after too many wrong attempts' : 'Already retrieved or expired') : phase === 'no-key' ? 'This link is missing its key' : 'Something went wrong' }}
       </h1>
       <p class="mx-auto mt-3 max-w-md text-sm leading-relaxed text-muted">
         <template v-if="phase === 'gone' && burned">
