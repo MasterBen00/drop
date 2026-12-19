@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import CopyField from '../components/CopyField.vue'
 import { createSecret, ApiError } from '../lib/api'
 import { seal } from '../lib/crypto'
@@ -119,6 +120,7 @@ const steps = [
         Passwords, API keys, <code class="font-mono text-[0.92em] text-fg">.env</code> files. Drop gives you a link that opens once and then
         self-destructs.
       </p>
+      <RouterLink to="/demo" class="btn btn-ghost btn-sm mt-4">Try the walkthrough</RouterLink>
     </section>
 
     <!-- Result -->
